@@ -273,18 +273,31 @@ function DrawLayer({
 // Esri World Imagery: global satellite with no API key and no billing account, which is the
 // same reason the mobile map avoids the Google SDK. Note the {z}/{y}/{x} order — Esri differs
 // from the OSM {z}/{x}/{y} convention, and swapping them silently yields blank tiles.
+//
+// `nativeZoom` is the deepest level the provider really has. Past it Leaflet stops requesting
+// tiles and stretches the last real one, so zooming in to MAX_ZOOM goes soft instead of blank.
+// For Esri the number is measured, not nominal: beyond its coverage Esri answers 200 OK with a
+// "Map data not yet available" placeholder JPEG (2521 bytes, identical everywhere), which is what
+// a map asking for z19 showed over every rural survey site. Probed 2026-11-28: rural Kalimantan
+// and Balikpapan have real imagery to z18 only, Jakarta to z19. 18 is the cap the mobile map
+// already uses (survey-map.tsx), for the same reason.
 const BASEMAPS = {
   satellite: {
     label: 'Satellite',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+    nativeZoom: 18,
   },
   street: {
     label: 'Street',
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors',
+    nativeZoom: 19,
   },
 } as const
+
+/** How far in the map lets you go. Beyond a basemap's `nativeZoom` the imagery is upscaled. */
+const MAX_ZOOM = 21
 
 // Satellite imagery carries no place names; this transparent overlay puts them back, which
 // matters when you are trying to locate a point against a village or road by eye.
@@ -480,8 +493,8 @@ export default function MapView({
 
       <MapContainer center={center} zoom={first ? 12 : 5} scrollWheelZoom={wheelZoom} style={{ height: '100%', width: '100%', cursor: drawing ? 'crosshair' : '' }}>
         {/* keyed so switching swaps the layer instead of mutating the existing one */}
-        <TileLayer key={basemap} attribution={active.attribution} url={active.url} maxZoom={19} />
-        {basemap === 'satellite' && <TileLayer key="labels" url={LABELS_URL} maxZoom={19} />}
+        <TileLayer key={basemap} attribution={active.attribution} url={active.url} maxNativeZoom={active.nativeZoom} maxZoom={MAX_ZOOM} />
+        {basemap === 'satellite' && <TileLayer key="labels" url={LABELS_URL} maxNativeZoom={BASEMAPS.satellite.nativeZoom} maxZoom={MAX_ZOOM} />}
         {features.map((f) => <SurveyMarker key={f.properties.id} feature={f} draggable={!drawing} onMove={onMove} />)}
         {mode === 'measure' && <DrawLayer mode="measure" points={measurePoints} setPoints={setMeasurePoints} />}
         {mode === 'polygon' && <DrawLayer mode="polygon" points={polyPoints} setPoints={setPolyPoints} />}
