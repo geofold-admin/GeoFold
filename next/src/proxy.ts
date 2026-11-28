@@ -43,16 +43,18 @@ function buildCsp(nonce: string) {
     "style-src 'self' 'unsafe-inline'",
     // blob:/data: are needed for camera capture previews before upload.
     // arcgisonline serves the Esri satellite basemap + its place-name overlay (see MapView).
+    // tile.googleapis.com serves Google's satellite tiles when imagery is configured, and answers
+    // the viewport request that carries their attribution (connect-src; see lib/imagery.ts).
     // api(.sandbox).midtrans.com serves the QRIS payment QR image on the subscription page.
     // *.ipaymu.com + storage.googleapis.com serve the QRIS image returned by iPaymu's Direct
     // Payment endpoint, which the in-page checkout modal renders. Both hosts are required: the
     // QR is a URL to iPaymu's own storage, not an inline data URI, and without them the modal
     // shows a broken image with no error anywhere.
-    `img-src 'self' data: blob: ${storageOrigin} https://*.supabase.co https://*.tile.openstreetmap.org https://server.arcgisonline.com https://api.midtrans.com https://api.sandbox.midtrans.com https://*.ipaymu.com https://storage.googleapis.com`,
+    `img-src 'self' data: blob: ${storageOrigin} https://*.supabase.co https://*.tile.openstreetmap.org https://server.arcgisonline.com https://tile.googleapis.com https://api.midtrans.com https://api.sandbox.midtrans.com https://*.ipaymu.com https://storage.googleapis.com`,
     "font-src 'self' data:",
     // wss: for Supabase realtime; the OAuth redirect itself is a top-level navigation, not a fetch.
     // The storage origin: photo bytes for the Excel export, and the browser's own photo upload.
-    `connect-src 'self' ${storageOrigin} https://*.supabase.co wss://*.supabase.co`,
+    `connect-src 'self' ${storageOrigin} https://*.supabase.co wss://*.supabase.co https://tile.googleapis.com`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

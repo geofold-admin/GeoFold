@@ -1,11 +1,12 @@
 'use client'
 
-import { useMemo, useState, type CSSProperties } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, CircleMarker, Tooltip, useMapEvents } from 'react-leaflet'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, CircleMarker, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { api } from '@/lib/api-client'
 import { geodesicArea, ringPerimeter } from '@/lib/geo'
+import { fetchViewport, useImagery, type Imagery, type ViewportInfo } from '@/lib/imagery-client'
 import type { SurveyDetail, SurveyFeatureCollection, SurveyProperties } from '@/lib/types'
 
 /* THE SURVEY MARKER IS THE CLIENT'S ORANGE, and this is the one place in the product where
@@ -304,7 +305,76 @@ const MAX_ZOOM = 21
 const LABELS_URL =
   'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
 
-type BasemapKey = keyof typeof BASEMAPS
+/** `google` exists only while the server hands out Google imagery (lib/imagery.ts). */
+type BasemapKey = 'google' | keyof typeof BASEMAPS
+
+/** Google's deepest zoom until its viewport answer for the view arrives. */
+const GOOGLE_NATIVE_DEFAULT = 18
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
+
+/**
+ * Google hybrid imagery (satellite with roads and names), keeping current, as the view moves, the
+ * two things Google's policy asks of a third-party map: "Google Maps" with the copyright for the
+ * area on screen, both in the attribution strip. The same viewport answer gives the deepest zoom
+ * that really has imagery in view; past it the last real tile is stretched, rather than asking for
+ * tiles that do not exist, which is what put "no data" squares on the Esri map.
+ */
+function GoogleLayer({ imagery }: { imagery: Imagery }) {
+  const map = useMap()
+  const layerRef = useRef<L.TileLayer | null>(null)
+  const [info, setInfo] = useState<ViewportInfo | null>(null)
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let ctrl: AbortController | undefined
+    const refresh = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        ctrl?.abort()
+        ctrl = new AbortController()
+        const b = map.getBounds()
+        fetchViewport(imagery, { north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() }, map.getZoom(), ctrl.signal)
+          .then(setInfo)
+          // Aborted by a newer move, or Google unreachable: keep what is on screen.
+          .catch(() => {})
+      }, 300)
+    }
+    refresh()
+    map.on('moveend', refresh)
+    return () => {
+      map.off('moveend', refresh)
+      clearTimeout(timer)
+      ctrl?.abort()
+    }
+  }, [map, imagery])
+
+  // Changed in place rather than by remounting the layer, which would reload every tile on each
+  // pan into an area of different depth. Only a view deeper than the old or new limit has tiles
+  // that change, so only then is it redrawn.
+  const native = Math.min(MAX_ZOOM, info?.maxZoom ?? GOOGLE_NATIVE_DEFAULT)
+  useEffect(() => {
+    const layer = layerRef.current
+    if (!layer) return
+    const before = layer.options.maxNativeZoom ?? MAX_ZOOM
+    if (before === native) return
+    layer.options.maxNativeZoom = native
+    if (map.getZoom() > Math.min(before, native)) layer.redraw()
+  }, [map, native])
+
+  const attribution = info?.copyright ? `Google Maps · ${escapeHtml(info.copyright)}` : 'Google Maps'
+  return (
+    <TileLayer
+      ref={layerRef}
+      url={imagery.tiles}
+      attribution={attribution}
+      tileSize={imagery.tileSize}
+      maxNativeZoom={GOOGLE_NATIVE_DEFAULT}
+      maxZoom={MAX_ZOOM}
+    />
+  )
+}
 
 const btnStyle = (active: boolean): CSSProperties => ({
   padding: '5px 11px',
@@ -365,7 +435,14 @@ export default function MapView({
    */
   wheelZoom?: boolean
 }) {
-  const [basemap, setBasemap] = useState<BasemapKey>('satellite')
+  const imagery = useImagery()
+  // What the surveyor picked, if anything. Until then the newest imagery available is the default:
+  // Google when the server hands it out, Esri otherwise.
+  const [choice, setChoice] = useState<BasemapKey | null>(null)
+  const basemap: BasemapKey = choice === 'google' && !imagery ? 'satellite' : (choice ?? (imagery ? 'google' : 'satellite'))
+  const basemapButtons: { key: BasemapKey; label: string }[] = imagery
+    ? [{ key: 'google', label: 'Google' }, { key: 'satellite', label: 'Esri' }, { key: 'street', label: 'Street' }]
+    : [{ key: 'satellite', label: 'Satellite' }, { key: 'street', label: 'Street' }]
   const [features, setFeatures] = useState<Feature[]>(initial)
   const [mode, setMode] = useState<Mode>('none')
   const [measurePoints, setMeasurePoints] = useState<L.LatLng[]>([])
@@ -374,7 +451,7 @@ export default function MapView({
 
   const first = features[0]
   const center: [number, number] = first ? [first.geometry.coordinates[1], first.geometry.coordinates[0]] : [-2.5, 118]
-  const active = BASEMAPS[basemap]
+  const active = BASEMAPS[basemap === 'google' ? 'satellite' : basemap]
   const drawing = mode !== 'none'
 
   const totalMeters = useMemo(() => {
@@ -436,9 +513,9 @@ export default function MapView({
       >
         <div data-map-buttons style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <div style={{ display: 'flex', border: '1px solid var(--line)' }}>
-            {(Object.keys(BASEMAPS) as BasemapKey[]).map((key) => (
-              <button key={key} type="button" onClick={() => setBasemap(key)} aria-pressed={basemap === key} style={btnStyle(basemap === key)}>
-                {BASEMAPS[key].label}
+            {basemapButtons.map(({ key, label }) => (
+              <button key={key} type="button" onClick={() => setChoice(key)} aria-pressed={basemap === key} style={btnStyle(basemap === key)}>
+                {label}
               </button>
             ))}
           </div>
@@ -493,7 +570,11 @@ export default function MapView({
 
       <MapContainer center={center} zoom={first ? 12 : 5} scrollWheelZoom={wheelZoom} style={{ height: '100%', width: '100%', cursor: drawing ? 'crosshair' : '' }}>
         {/* keyed so switching swaps the layer instead of mutating the existing one */}
-        <TileLayer key={basemap} attribution={active.attribution} url={active.url} maxNativeZoom={active.nativeZoom} maxZoom={MAX_ZOOM} />
+        {basemap === 'google' && imagery ? (
+          <GoogleLayer key="google" imagery={imagery} />
+        ) : (
+          <TileLayer key={basemap} attribution={active.attribution} url={active.url} maxNativeZoom={active.nativeZoom} maxZoom={MAX_ZOOM} />
+        )}
         {basemap === 'satellite' && <TileLayer key="labels" url={LABELS_URL} maxNativeZoom={BASEMAPS.satellite.nativeZoom} maxZoom={MAX_ZOOM} />}
         {features.map((f) => <SurveyMarker key={f.properties.id} feature={f} draggable={!drawing} onMove={onMove} />)}
         {mode === 'measure' && <DrawLayer mode="measure" points={measurePoints} setPoints={setMeasurePoints} />}
