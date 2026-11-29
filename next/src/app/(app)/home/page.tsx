@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { ArrowRight, Camera, Check, FolderPlus, MapPin } from 'lucide-react'
+import { Camera, Check, FolderPlus, MapPin, Smartphone, ArrowRight } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { useSync } from '@/lib/SyncContext'
 import { buildReferences } from '@/lib/reference'
@@ -12,8 +12,11 @@ import type { ProjectResponse, SubscriptionMe, SurveyDetail, SurveyFeatureCollec
 
 const MapView = dynamic(() => import('@/components/MapView'), {
   ssr: false,
-  loading: () => <div className="center" style={{ minHeight: '42vh' }}>Loading map…</div>,
+  loading: () => <div className="center" style={{ minHeight: MAP_HEIGHT }}>Loading map…</div>,
 })
+
+/** Tall enough to read a survey area at a glance, capped so a big monitor still shows the panels below. */
+const MAP_HEIGHT = 'clamp(360px, 62vh, 720px)'
 
 /** How many captures the activity list shows. The rest are one click away on Records. */
 const RECENT = 6
@@ -135,7 +138,7 @@ export default function HomePage() {
   // The three things that make a workspace useful, in the order they have to happen.
   const steps = [
     { done: hasProject, title: 'Create a project', body: 'A project holds one survey and the form its points are filled in with.', href: '/projects/new', cta: 'New project' },
-    { done: hasPoint, title: 'Capture the first point', body: 'From the phone in the field, or here in the browser. It is saved on the device first and synced when there is a signal.', href: '/capture', cta: 'Open capture' },
+    { done: hasPoint, title: 'Capture the first point', body: 'With the GeoFold app on a phone in the field. It is saved on the device first and synced when there is a signal.', href: '/download', cta: 'Get the app' },
     { done: false, title: 'Review and export', body: 'Every synced point lands in Records, where it can be filtered and exported to CSV or Excel with its photos.', href: '/surveys', cta: 'Open records' },
   ]
 
@@ -167,8 +170,8 @@ export default function HomePage() {
             <p>{summary}</p>
           </div>
           <div className="hero-actions">
-            <Link href="/capture" className="hero-btn solid"><Camera size={16} /> New capture</Link>
-            <Link href="/projects/new" className="hero-btn"><FolderPlus size={16} /> New project</Link>
+            <Link href="/projects/new" className="hero-btn solid"><FolderPlus size={16} /> New project</Link>
+            <Link href="/download" className="hero-btn"><Smartphone size={16} /> Get the mobile app</Link>
           </div>
         </div>
       </div>
@@ -188,7 +191,6 @@ export default function HomePage() {
                 ? `Uploading ${pending} capture${pending === 1 ? '' : 's'} from this device…`
                 : `${pending} capture${pending === 1 ? ' is' : 's are'} waiting on this device to upload.`}
           </span>
-          {pending > 0 ? <Link href="/capture">See the queue <ArrowRight size={13} /></Link> : null}
         </div>
       ) : null}
 
@@ -220,47 +222,21 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      <div className="dash-grid">
-        <div className="panel">
-          <div className="phead">
-            <span>Survey locations</span>
-            <Link href="/map" className="phead-link">Open map <ArrowRight size={13} /></Link>
-          </div>
-          {fc === null ? (
-            <div className="center" style={{ minHeight: '42vh' }}>Loading…</div>
-          ) : (
-            <MapView features={features} height="44vh" wheelZoom={false} />
-          )}
+      {/* The map has a full-width row of its own: it is the panel on this page worth reading in
+          detail, and squeezed into a column beside Workspace it was a short strip. */}
+      <div className="panel dash-map">
+        <div className="phead">
+          <span>Survey locations</span>
+          <Link href="/map" className="phead-link">Open map <ArrowRight size={13} /></Link>
         </div>
-
-        <div className="panel">
-          <div className="phead">
-            <span>Workspace</span>
-            {me ? <span className={`pill${me.premiumActive ? ' on' : ''}`}>{me.premiumActive ? 'Premium' : 'Free'}</span> : null}
-          </div>
-          {!me ? (
-            <div className="center" style={{ minHeight: 160 }}>Loading…</div>
-          ) : (
-            <div className="ws">
-              <p className="hint" style={{ margin: 0 }}>
-                {me.premiumActive && me.premiumUntilUtc
-                  ? `Premium until ${new Date(me.premiumUntilUtc).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.`
-                  : 'Free plan. Limits reset every day at 00:00 UTC.'}
-              </p>
-              <Usage label="Projects" used={me.usage.projects} limit={me.limits.maxProjects} />
-              <Usage label="Surveys today" used={me.usage.surveysToday} limit={me.limits.dailySurveys} />
-              <Usage label="Photos today" used={me.usage.photosToday} limit={me.limits.dailyPhotos} />
-              <Usage label="Cloud storage" used={me.usage.storageBytes} limit={me.limits.storageBytes} format={bytes} />
-              {me.limits.photosPerProject != null ? (
-                <p className="hint" style={{ margin: 0 }}>Up to {me.limits.photosPerProject} photos per project. A point can carry several, and each one counts.</p>
-              ) : null}
-              <Link href="/subscription" className="btn-ghost ws-cta">{me.premiumActive ? 'Manage plan' : `Upgrade · ${me.offer.priceLabel} / ${me.offer.days} days`}</Link>
-            </div>
-          )}
-        </div>
+        {fc === null ? (
+          <div className="center" style={{ minHeight: MAP_HEIGHT }}>Loading…</div>
+        ) : (
+          <MapView features={features} height={MAP_HEIGHT} wheelZoom={false} />
+        )}
       </div>
 
-      <div className="dash-grid even">
+      <div className="dash-grid three">
         <div className="panel">
           <div className="phead">
             <span>Recent captures</span>
@@ -318,6 +294,32 @@ export default function HomePage() {
                   </Link>
                 )
               })}
+            </div>
+          )}
+        </div>
+
+        <div className="panel">
+          <div className="phead">
+            <span>Workspace</span>
+            {me ? <span className={`pill${me.premiumActive ? ' on' : ''}`}>{me.premiumActive ? 'Premium' : 'Free'}</span> : null}
+          </div>
+          {!me ? (
+            <div className="center" style={{ minHeight: 160 }}>Loading…</div>
+          ) : (
+            <div className="ws">
+              <p className="hint" style={{ margin: 0 }}>
+                {me.premiumActive && me.premiumUntilUtc
+                  ? `Premium until ${new Date(me.premiumUntilUtc).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.`
+                  : 'Free plan. Limits reset every day at 00:00 UTC.'}
+              </p>
+              <Usage label="Projects" used={me.usage.projects} limit={me.limits.maxProjects} />
+              <Usage label="Surveys today" used={me.usage.surveysToday} limit={me.limits.dailySurveys} />
+              <Usage label="Photos today" used={me.usage.photosToday} limit={me.limits.dailyPhotos} />
+              <Usage label="Cloud storage" used={me.usage.storageBytes} limit={me.limits.storageBytes} format={bytes} />
+              {me.limits.photosPerProject != null ? (
+                <p className="hint" style={{ margin: 0 }}>Up to {me.limits.photosPerProject} photos per project. A point can carry several, and each one counts.</p>
+              ) : null}
+              <Link href="/subscription" className="btn-ghost ws-cta">{me.premiumActive ? 'Manage plan' : `Upgrade · ${me.offer.priceLabel} / ${me.offer.days} days`}</Link>
             </div>
           )}
         </div>

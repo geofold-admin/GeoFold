@@ -240,7 +240,8 @@ export default async function MarketingLayout({ children }: { children: ReactNod
               <div>
                 <dt>{c.seal.kbli}</dt>
                 <dd>
-                  {LEGAL.kbli}
+                  <span className="mk-seal-kbli-code">{LEGAL.kbli}</span>
+                  {' – '}
                   <span className="mk-seal-kbli-label">{LEGAL.kbliLabel[locale]}</span>
                 </dd>
               </div>
