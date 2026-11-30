@@ -153,6 +153,9 @@ function createProject(body: Record<string, unknown>): ProjectResponse {
 
 function upsertSurvey(body: Record<string, unknown>): SurveyDetail {
   const now = new Date().toISOString();
+  // Like the real upsert, an update of an existing point leaves its photos alone; only a new
+  // point starts with none. An edit of a point must not look as if it threw its photos away.
+  const existing = surveys.find((s) => s.id === String(body.id));
   const survey: SurveyDetail = {
     id: String(body.id),
     projectId: String(body.projectId),
@@ -162,8 +165,8 @@ function upsertSurvey(body: Record<string, unknown>): SurveyDetail {
     capturedAtUtc: String(body.capturedAtUtc ?? now),
     syncedAtUtc: now,
     detailsJson: (body.detailsJson as string | null) ?? null,
-    status: 'submitted',
-    photos: [],
+    status: existing?.status ?? 'submitted',
+    photos: existing?.photos ?? [],
   };
   surveys = [survey, ...surveys.filter((s) => s.id !== survey.id)];
   return survey;
@@ -182,6 +185,20 @@ export function demoResponse<T>(path: string, method: string, body?: unknown): T
   }
 
   const projectMatch = clean.match(/^\/api\/projects\/([^/]+)$/);
+  if (projectMatch && method === 'PUT') {
+    // Editing a project, and fields added to its form from the capture screen.
+    projects = projects.map((p) =>
+      p.id === projectMatch[1]
+        ? {
+            ...p,
+            name: String(payload.name ?? p.name),
+            description: (payload.description as string | null | undefined) ?? null,
+            formSchema: String(payload.formSchema ?? p.formSchema),
+          }
+        : p,
+    );
+    return withCounts().find((p) => p.id === projectMatch[1]) as T;
+  }
   if (projectMatch && method === 'GET') {
     return (withCounts().find((p) => p.id === projectMatch[1]) ?? withCounts()[0]) as T;
   }

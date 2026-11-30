@@ -502,7 +502,7 @@ a.btn-ghost:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); 
 .filters input, .filters select { padding: 6px 10px; min-height: 32px; }
 @media (max-width: 680px) { .filters { grid-template-columns: 1fr 1fr; } .filters .fld.wide { grid-column: 1 / -1; } }
 .exportbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: var(--space-4); }
-.exportbar .btns { display: flex; gap: 8px; }
+.exportbar .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .rec { background: transparent; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 0;
   box-shadow: none; padding: var(--space-3) var(--space-4); margin-bottom: 8px;

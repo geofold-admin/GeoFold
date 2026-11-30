@@ -1,6 +1,12 @@
 // Dependency-free exporters: CSV and a minimal (STORED, uncompressed) .xlsx writer
 // that can also embed photos. An .xlsx is a ZIP of XML parts — we assemble it by hand.
 
+/**
+ * Every format the Records page can download: the two written here and the three in
+ * geo-export.ts. The landing page counts this list, so add to it only when the button exists.
+ */
+export const EXPORT_FORMATS = ['XLSX', 'CSV', 'GeoJSON', 'KML', 'Shapefile'] as const
+
 export type Cell = string | number | null
 export type ExportRow = Record<string, Cell>
 export interface XlsxImage {
@@ -189,7 +195,7 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return out
 }
 
-function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
+export function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
   const enc = new TextEncoder()
   const local: Uint8Array[] = []
   const central: Uint8Array[] = []
