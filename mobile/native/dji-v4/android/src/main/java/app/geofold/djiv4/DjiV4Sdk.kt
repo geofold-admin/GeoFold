@@ -1,6 +1,9 @@
 package app.geofold.djiv4
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbManager
 import dji.common.camera.SystemState
 import dji.common.error.DJIError
 import dji.common.error.DJISDKError
@@ -128,6 +131,28 @@ object DjiV4Sdk {
       registered = false
       registrationError = "The DJI SDK could not start: ${e::class.java.simpleName}: ${e.message}"
       emit(EVENT_REGISTER, registerPayload())
+    }
+  }
+
+  /**
+   * Tells the SDK a remote controller has just been plugged in.
+   *
+   * Android delivers `USB_ACCESSORY_ATTACHED` to the *activity* named in the manifest (MainActivity,
+   * see `plugins/with-dji-v4.js`) — not to the SDK. V4's own `DJIUsbAccessoryReceiver` listens for
+   * DJI's private broadcast instead, and only the app can send it. Without this the controller
+   * enumerates, Android switches to accessory mode, and the Drone screen still says "not
+   * connected" forever: the receiver only ever sees `USB_STATE`, never the attach. This is the
+   * `onNewIntent` forwarding from DJI's own V4 sample app.
+   *
+   * Scoped to our package: the receiver is registered by this process, and nothing else needs it.
+   */
+  @JvmStatic
+  fun forwardAccessoryAttached(context: Context, intent: Intent?) {
+    if (intent?.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
+    runCatching {
+      context.sendBroadcast(
+        Intent(DJISDKManager.USB_ACCESSORY_ATTACHED).setPackage(context.packageName),
+      )
     }
   }
 

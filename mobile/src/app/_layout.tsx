@@ -83,6 +83,7 @@ function RootNavigator() {
         <Stack.Screen name="project/new" />
         <Stack.Screen name="project/data" />
         <Stack.Screen name="survey/[id]" />
+        <Stack.Screen name="survey/edit" />
         <Stack.Screen name="feature/[id]" />
         <Stack.Screen name="layer/[id]" />
         <Stack.Screen name="map-settings" />

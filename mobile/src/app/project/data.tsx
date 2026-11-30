@@ -10,6 +10,8 @@ import { Fonts, Radius, makeStyles, useColors } from '@/constants/theme';
 import { api, errorMessage } from '@/lib/api';
 import { boundsOf } from '@/lib/geometry';
 import { LAYER_COLORS, useGis } from '@/lib/gis';
+import { isEdit } from '@/lib/outbox';
+import { FORMAT_INFO, saveFileToFolder, writeExport } from '@/lib/office-export';
 import {
   buildExport,
   fetchAllSurveys,
@@ -17,6 +19,7 @@ import {
   pickShapefiles,
   saveToFolder,
   writeZip,
+  type ExportInput,
   type ExportPackage,
   type PickedImport,
 } from '@/lib/project-data';
@@ -27,6 +30,25 @@ import type { ProjectResponse } from '@/lib/types';
 import { requestMapFocus } from '@/lib/viewport';
 
 type Mode = 'export' | 'import';
+
+/** What the export writes. Excel first: it is what most people receiving a survey open. */
+type Format = 'xlsx' | 'kmz' | 'kml' | 'shp';
+
+const FORMATS: { key: Format; label: string }[] = [
+  { key: 'xlsx', label: 'Excel' },
+  { key: 'kmz', label: 'Google Earth' },
+  { key: 'kml', label: 'KML' },
+  { key: 'shp', label: 'Shapefile' },
+];
+
+const FORMAT_NOTE: Record<Format, string> = {
+  xlsx:
+    'An Excel workbook: one row per survey point with every form field as a column and a Google Maps link, plus sheets for drawn features and GPS tracks.',
+  kmz:
+    'A KMZ for Google Earth on a phone or computer: survey points as orange pins with their form values in the popup, drawn features in their layer colours, and tracks.',
+  kml: 'The same as the Google Earth file, as plain KML — for Google My Maps, QGIS and ArcGIS.',
+  shp: 'One shapefile per layer and geometry type, in WGS 84 with UTF-8 text — opens directly in QGIS, ArcGIS and Google Earth Pro.',
+};
 
 /**
  * Shapefile export and import for one project (spec 1.4), and the backup the reminders ask for
@@ -113,8 +135,12 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
   const tracker = useTracker();
   const backups = useBackups();
 
+  const [format, setFormat] = useState<Format>('xlsx');
   const [includePending, setIncludePending] = useState(true);
   const [includeTracks, setIncludeTracks] = useState(true);
+  // The gathered data, and the shapefile package built from it. Every format is written from the
+  // same gathering, so switching format never fetches again.
+  const [input, setInput] = useState<ExportInput | null>(null);
   const [pkg, setPkg] = useState<ExportPackage | null>(null);
   const [busy, setBusy] = useState<'build' | 'share' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,16 +158,17 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
             .map(async (meta) => ({ meta, points: await loadTrackPoints(meta.id) })),
         ),
       ]);
-      setPkg(
-        buildExport({
-          project,
-          surveys,
-          pending: includePending ? items.filter((i) => i.projectId === project.id) : [],
-          features: gis.features.filter((f) => f.projectId === project.id),
-          layers: gis.layers,
-          tracks,
-        }),
-      );
+      const gathered: ExportInput = {
+        project,
+        surveys,
+        // New points only: a queued edit is of a point the server list already carries.
+        pending: includePending ? items.filter((i) => i.projectId === project.id && !isEdit(i)) : [],
+        features: gis.features.filter((f) => f.projectId === project.id),
+        layers: gis.layers,
+        tracks,
+      };
+      setInput(gathered);
+      setPkg(buildExport(gathered));
     } catch (e) {
       setError(errorMessage(e, 'Could not gather the project data.'));
     } finally {
@@ -156,15 +183,22 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
   }, [build]);
 
   const share = async () => {
-    if (!pkg) return;
+    if (!pkg || !input) return;
     setBusy('share');
     setError(null);
     try {
-      const file = writeZip(pkg);
       if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device. Use "Save to folder" instead.');
-      await Sharing.shareAsync(file.uri, { mimeType: 'application/zip', dialogTitle: `${project.name} — shapefiles`, UTI: 'public.zip-archive' });
+      if (format === 'shp') {
+        const file = writeZip(pkg);
+        await Sharing.shareAsync(file.uri, { mimeType: 'application/zip', dialogTitle: `${project.name} — shapefiles`, UTI: 'public.zip-archive' });
+        setDone(`Shared ${pkg.baseName}.zip`);
+      } else {
+        const file = writeExport(format, input, pkg.baseName);
+        const info = FORMAT_INFO[format];
+        await Sharing.shareAsync(file.uri, { mimeType: info.mimeType, dialogTitle: `${project.name} — ${info.label}`, UTI: info.uti });
+        setDone(`Shared ${file.name}`);
+      }
       markBackup(project.id);
-      setDone(`Shared ${pkg.baseName}.zip`);
     } catch (e) {
       setError(errorMessage(e, 'Could not share the export.'));
     } finally {
@@ -173,14 +207,22 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
   };
 
   const save = async () => {
-    if (!pkg) return;
+    if (!pkg || !input) return;
     setBusy('save');
     setError(null);
     try {
-      const result = await saveToFolder(pkg);
-      if (result) {
-        markBackup(project.id);
-        setDone(`Saved ${result.count} files to "${result.folder}"`);
+      if (format === 'shp') {
+        const result = await saveToFolder(pkg);
+        if (result) {
+          markBackup(project.id);
+          setDone(`Saved ${result.count} files to "${result.folder}"`);
+        }
+      } else {
+        const result = await saveFileToFolder(writeExport(format, input, pkg.baseName));
+        if (result) {
+          markBackup(project.id);
+          setDone(`Saved ${result.name} to "${result.folder}"`);
+        }
       }
     } catch (e) {
       setError(errorMessage(e, 'Could not save the files.'));
@@ -190,12 +232,25 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
   };
 
   const lastExport = backups.projects[project.id];
+  const counts = input
+    ? [
+        { label: 'Survey points', count: input.surveys.length + input.pending.length },
+        { label: 'Drawn features', count: input.features.filter((f) => input.layers.some((l) => l.id === f.layerId)).length },
+        { label: 'GPS tracks', count: input.tracks.filter((t) => t.points.length >= 2).length },
+      ]
+    : [];
+  const nothing = format === 'shp' ? !pkg?.summary.length : !counts.some((c) => c.count > 0);
+  const extension = format === 'shp' ? 'zip' : format;
 
   return (
     <View>
+      <View style={[styles.formatRow, { marginBottom: 12 }]}>
+        {FORMATS.map((f) => (
+          <Chip key={f.key} label={f.label} small active={format === f.key} onPress={() => setFormat(f.key)} />
+        ))}
+      </View>
       <Text style={[T.sub, { marginBottom: 14 }]}>
-        One shapefile per layer and geometry type, in WGS 84 with UTF-8 text — opens directly in QGIS,
-        ArcGIS and Google Earth Pro. {lastExport ? `Last exported ${new Date(lastExport).toLocaleString()}.` : 'Not exported yet.'}
+        {FORMAT_NOTE[format]} {lastExport ? `Last exported ${new Date(lastExport).toLocaleString()}.` : 'Not exported yet.'}
       </Text>
 
       <View style={styles.card}>
@@ -212,12 +267,12 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
       <ErrorNote message={error} />
       <InfoNote message={done} tone="ok" />
 
-      <Text style={[T.section, { marginBottom: 10 }]}>In the package</Text>
-      {busy === 'build' || !pkg ? (
+      <Text style={[T.section, { marginBottom: 10 }]}>{format === 'shp' ? 'In the package' : 'In the file'}</Text>
+      {busy === 'build' || !pkg || !input ? (
         <Loading label="Gathering project data…" />
-      ) : pkg.summary.length === 0 ? (
+      ) : nothing ? (
         <Text style={[T.sub, { marginBottom: 16 }]}>Nothing to export yet — no surveys, features or tracks in this project.</Text>
-      ) : (
+      ) : format === 'shp' ? (
         <View style={[styles.card, { paddingVertical: 4 }]}>
           {pkg.summary.map((s) => (
             <View key={s.file} style={styles.fileRow}>
@@ -228,21 +283,35 @@ function ExportPanel({ project }: { project: ProjectResponse }) {
             </View>
           ))}
         </View>
+      ) : (
+        <View style={[styles.card, { paddingVertical: 4 }]}>
+          <View style={styles.fileRow}>
+            <Text style={styles.fileName} numberOfLines={1}>
+              {`${pkg.baseName}.${format}`}
+            </Text>
+          </View>
+          {counts.map((c) => (
+            <View key={c.label} style={styles.fileRow}>
+              <Text style={[T.body, { flex: 1 }]}>{c.label}</Text>
+              <Text style={T.caption}>{c.count}</Text>
+            </View>
+          ))}
+        </View>
       )}
 
       <View style={{ gap: 10, marginTop: 6 }}>
         <Pressable
           onPress={() => void share()}
-          disabled={!pkg || !pkg.summary.length || !!busy}
-          style={({ pressed }) => [styles.bigButton, { opacity: !pkg?.summary.length || busy ? 0.45 : pressed ? 0.85 : 1 }]}>
+          disabled={!pkg || nothing || !!busy}
+          style={({ pressed }) => [styles.bigButton, { opacity: !pkg || nothing || busy ? 0.45 : pressed ? 0.85 : 1 }]}>
           <ExportIcon color="#fff" />
-          <Text style={styles.bigButtonText}>{busy === 'share' ? 'Preparing…' : 'Share as .zip'}</Text>
+          <Text style={styles.bigButtonText}>{busy === 'share' ? 'Preparing…' : `Share as .${extension}`}</Text>
         </Pressable>
         <Button
-          title={busy === 'save' ? 'Saving…' : 'Save files to a folder'}
+          title={busy === 'save' ? 'Saving…' : format === 'shp' ? 'Save files to a folder' : 'Save to a folder'}
           variant="outline"
           onPress={() => void save()}
-          disabled={!pkg || !pkg.summary.length || !!busy}
+          disabled={!pkg || nothing || !!busy}
         />
       </View>
     </View>
@@ -421,6 +490,7 @@ const useStyles = makeStyles((C) => ({
     borderBottomColor: C.line92,
   },
   card: { borderWidth: 1, borderColor: C.line90, borderRadius: Radius.xl, padding: 14, marginBottom: 14 },
+  formatRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',

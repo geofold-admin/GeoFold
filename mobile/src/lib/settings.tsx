@@ -80,6 +80,12 @@ export interface Settings {
   reminders: ReminderSettings;
   /** Ceiling on MapLibre's tile cache, in MB — what keeps recently viewed ground usable offline. */
   tileCacheMb: number;
+  /**
+   * Whose imagery "Satellite" draws. Google is newer and deeper, but only when the server hands it
+   * out (lib/imagery.ts); otherwise, and when set to 'esri', it is Esri World Imagery. Esri is the
+   * one to pick for tracing features, which Google's terms do not allow on its imagery.
+   */
+  satelliteSource: 'google' | 'esri';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -99,6 +105,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   reminders: { enabled: true, syncAfterHours: 6, backupEveryDays: 7 },
   tileCacheMb: 200,
+  satelliteSource: 'google',
 };
 
 const KEY = 'settings';

@@ -51,10 +51,21 @@ class DjiV4Module : Module() {
 
     OnCreate { DjiV4Sdk.addListener(relay) }
 
+    // Controller plugged in while the app is open: Android hands the attach to MainActivity, and
+    // the SDK only hears about it if we pass it on. See DjiV4Sdk.forwardAccessoryAttached.
+    OnNewIntent { intent ->
+      appContext.reactContext?.let { DjiV4Sdk.forwardAccessoryAttached(it, intent) }
+    }
+
     /** Starts the SDK if it is not running, then replays current state for a late-mounting screen. */
     AsyncFunction("initialize") {
       val application = appContext.reactContext?.applicationContext as? android.app.Application
       if (application != null) DjiV4Sdk.start(application)
+
+      // Controller plugged in *before* the app ran: Android launched us with the attach intent,
+      // which has already gone by OnNewIntent. Replay it now that the SDK is listening.
+      val launchIntent = appContext.activityProvider?.currentActivity?.intent
+      if (application != null) DjiV4Sdk.forwardAccessoryAttached(application, launchIntent)
 
       relay(DjiV4Sdk.EVENT_REGISTER, DjiV4Sdk.registerPayload())
       relay(DjiV4Sdk.EVENT_PRODUCT, DjiV4Sdk.productPayload())

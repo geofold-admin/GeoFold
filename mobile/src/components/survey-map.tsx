@@ -35,6 +35,7 @@ import {
 } from '@/lib/grid';
 import { DEV_BUILD_REQUIRED, getMapLibre } from '@/lib/native';
 import { STREET_STYLE_URL, blankStyle, offlineStreetStyle, useOfflineBasemap, useSettledOnline } from '@/lib/offline-map';
+import { fetchViewport, useImagery, type ViewportInfo } from '@/lib/imagery';
 import { markerFor, useSettings } from '@/lib/settings';
 import { useSync } from '@/lib/sync-context';
 import { useTracker } from '@/lib/tracker';
@@ -121,6 +122,26 @@ const SATELLITE_STYLE: StyleSpecification = {
     { id: 'esri-labels', type: 'raster', source: 'esri-labels' },
   ],
 };
+
+/**
+ * The style under Google imagery (lib/imagery.ts): no tiles of its own, only the glyphs the grid's
+ * labels need and a dark ground for the moment before tiles arrive. Google's tiles are a source
+ * added as a child below the anchors, so that a change in how deep they go reloads that one source
+ * rather than the whole style and everything drawn on it.
+ */
+const GOOGLE_BASE_STYLE: StyleSpecification = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {},
+  layers: [{ id: 'gf-google-ground', type: 'background', paint: { 'background-color': '#1b1f1d' } }],
+};
+
+/**
+ * Google's deepest zoom until its viewport answer for the view arrives. Past the real depth the
+ * last real tile is stretched instead of tiles being requested that do not exist — the "no data"
+ * squares the Esri map showed before its cap.
+ */
+const GOOGLE_NATIVE_DEFAULT = 18;
 
 type Basemap = 'street' | 'satellite';
 type Tool = 'none' | 'measure' | 'grid';
@@ -264,6 +285,38 @@ function SurveyMapView({
   const [basemap, setBasemap] = useState<Basemap>('street');
   const [tool, setTool] = useState<Tool>('none');
   const [view, setView] = useState<{ bounds: LngLatBounds; zoom: number } | null>(null);
+
+  // Google imagery under "Satellite", when the server hands it out and the surveyor has not chosen
+  // Esri. Google's viewport answer for the view on screen carries the attribution to show and the
+  // deepest zoom with real imagery in view.
+  const imagery = useImagery();
+  const googleActive = basemap === 'satellite' && !!imagery && settings.satelliteSource !== 'esri';
+  const [googleInfo, setGoogleInfo] = useState<ViewportInfo | null>(null);
+  const [googleNative, setGoogleNative] = useState(GOOGLE_NATIVE_DEFAULT);
+
+  useEffect(() => {
+    if (!googleActive || !imagery || !view) return;
+    // A move aborts the question about the view it left, so any answer that arrives is about the
+    // view on screen.
+    const controller = new AbortController();
+    const asked = view;
+    const timer = setTimeout(() => {
+      fetchViewport(imagery, asked.bounds, asked.zoom, controller.signal)
+        .then((info) => {
+          setGoogleInfo(info);
+          // A new depth remounts the Google source and reloads its tiles, so it is taken only when
+          // the view is deeper than the old or the new limit: the only case its tiles differ.
+          const next = Math.min(22, info.maxZoom ?? GOOGLE_NATIVE_DEFAULT);
+          setGoogleNative((prev) => (prev === next || asked.zoom <= Math.min(prev, next) ? prev : next));
+        })
+        // Superseded by a newer move, or Google unreachable: keep what is shown.
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [googleActive, imagery, view]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [locationGranted, setLocationGranted] = useState(false);
@@ -715,11 +768,11 @@ function SurveyMapView({
   // downloaded areas; or, with nothing downloaded, the live style out of MapLibre's tile cache. The
   // plain background comes last, so points, tracks and overlays still draw when no basemap can.
   const styleChain = useMemo<(string | StyleSpecification)[]>(() => {
-    if (basemap === 'satellite') return [SATELLITE_STYLE];
+    if (basemap === 'satellite') return [googleActive ? GOOGLE_BASE_STYLE : SATELLITE_STYLE];
     const live = dark ? STREET_STYLE_URL.dark : STREET_STYLE_URL.light;
     if (!connected) return savedStreet ? [savedStreet, blank] : [live, blank];
     return savedStreet ? [live, savedStreet, blank] : [live, blank];
-  }, [basemap, blank, connected, dark, savedStreet]);
+  }, [basemap, blank, connected, dark, googleActive, savedStreet]);
 
   // Tied to the list it was counted against: a new list (back online, basemap toggled, an area
   // downloaded) starts again from its first style.
@@ -800,10 +853,25 @@ function SurveyMapView({
 
         {/* Anchors: empty, never drawn, mounted first so every band below has a fixed slot. */}
         <GeoJSONSource id="gf-anchors" data={EMPTY_FC}>
+          {/* Satellite imagery goes under this one, so MBTiles basemaps always draw above it. */}
+          <Layer id="gf-a-imagery" type="line" />
           <Layer id="gf-a-basemap" type="line" />
           <Layer id="gf-a-overlay" type="line" />
           <Layer id="gf-a-grid" type="line" />
         </GeoJSONSource>
+
+        {/* Google imagery: keyed on its depth, so a new limit remounts this source alone. */}
+        {googleActive && imagery ? (
+          <RasterSource
+            key={`google-${googleNative}`}
+            id="gf-google"
+            tiles={[imagery.tiles]}
+            tileSize={imagery.tileSize}
+            maxzoom={googleNative}
+            attribution="Google Maps">
+            <Layer id="gf-google-layer" type="raster" beforeId="gf-a-imagery" />
+          </RasterSource>
+        ) : null}
 
         {/* Offline MBTiles basemaps (spec 3.1) — read straight from the file by MapLibre. */}
         {gis.basemaps
@@ -1428,6 +1496,16 @@ function SurveyMapView({
             </View>
           )}
         </View>
+
+        {/* Google's terms: "Google Maps" and the copyright for the area on screen, visible for as
+            long as its imagery is, and clear of every other control. */}
+        {googleActive ? (
+          <View style={styles.googleAttribution} pointerEvents="none">
+            <Text style={styles.googleAttributionText} numberOfLines={2}>
+              {googleInfo?.copyright ? `Google Maps · ${googleInfo.copyright}` : 'Google Maps'}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       {!pickMode && (
@@ -1528,6 +1606,14 @@ const useStyles = makeStyles((C) => ({
 
   // Tools and the basemap toggle read as one row of pills rather than four stacked boxes.
   bottomBar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+
+  googleAttribution: {
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    borderRadius: Radius.sm,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  googleAttributionText: { fontSize: 10, color: '#fff', fontFamily: Fonts.sans },
 
   toolPill: {
     flexDirection: 'row',

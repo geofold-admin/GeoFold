@@ -153,6 +153,9 @@ function createProject(body: Record<string, unknown>): ProjectResponse {
 
 function upsertSurvey(body: Record<string, unknown>): SurveyDetail {
   const now = new Date().toISOString();
+  // Like the real upsert, an update of an existing point leaves its photos alone; only a new
+  // point starts with none. An edit of a point must not look as if it threw its photos away.
+  const existing = surveys.find((s) => s.id === String(body.id));
   const survey: SurveyDetail = {
     id: String(body.id),
     projectId: String(body.projectId),
@@ -162,8 +165,8 @@ function upsertSurvey(body: Record<string, unknown>): SurveyDetail {
     capturedAtUtc: String(body.capturedAtUtc ?? now),
     syncedAtUtc: now,
     detailsJson: (body.detailsJson as string | null) ?? null,
-    status: 'submitted',
-    photos: [],
+    status: existing?.status ?? 'submitted',
+    photos: existing?.photos ?? [],
   };
   surveys = [survey, ...surveys.filter((s) => s.id !== survey.id)];
   return survey;

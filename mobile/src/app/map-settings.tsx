@@ -246,6 +246,18 @@ export default function MapSettingsScreen() {
           </View>
         </FieldFrame>
 
+        <Text style={[T.section, { marginTop: 10, marginBottom: 10 }]}>Satellite imagery</Text>
+        <FieldFrame label="Source">
+          <View style={styles.chips}>
+            <Chip label="Google (newest)" small active={settings.satelliteSource !== 'esri'} onPress={() => update({ satelliteSource: 'google' })} />
+            <Chip label="Esri" small active={settings.satelliteSource === 'esri'} onPress={() => update({ satelliteSource: 'esri' })} />
+          </View>
+        </FieldFrame>
+        <Text style={[T.caption, { marginTop: -6, marginBottom: 18 }]}>
+          Google imagery shows when GeoFold has it switched on; otherwise Esri is used. Google&apos;s terms do not allow
+          tracing features from its imagery — use Esri when drawing outlines.
+        </Text>
+
         <Text style={[T.section, { marginTop: 10, marginBottom: 10 }]}>Measurement units</Text>
         <FieldFrame label="Distance">
           <View style={styles.chips}>

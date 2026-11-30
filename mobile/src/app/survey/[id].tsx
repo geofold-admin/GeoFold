@@ -5,12 +5,14 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Chevron } from '@/components/icons';
-import { ErrorNote, Hatch, Header, Loading, StatusPill, useT } from '@/components/ui';
+import { Button, ErrorNote, Hatch, Header, InfoNote, Loading, StatusPill, useT } from '@/components/ui';
 import { Fonts, Radius, makeStyles, useColors } from '@/constants/theme';
 import { api, errorMessage } from '@/lib/api';
 import { formatAccuracy, formatCoords } from '@/lib/capture';
 import { labeledValues, parseDetails } from '@/lib/details';
+import { itemPhotos } from '@/lib/outbox';
 import { slugifyProject } from '@/lib/reference';
+import { useSync } from '@/lib/sync-context';
 import { parseSchema, type ProjectResponse, type SurveyDetail } from '@/lib/types';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
 
@@ -34,6 +36,11 @@ export default function SurveyDetailScreen() {
   const [page, setPage] = useState(0);
   const { width } = useWindowDimensions();
   const [error, setError] = useState<string | null>(null);
+  // Edits of this point still on the phone. What this screen shows is the server's copy, so until
+  // they upload it would otherwise look as if the edit had been lost.
+  const { items } = useSync();
+  const queuedEdits = useMemo(() => items.filter((i) => i.surveyId === id), [items, id]);
+  const queuedPhotos = queuedEdits.reduce((n, i) => n + itemPhotos(i).length, 0);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -100,10 +107,19 @@ export default function SurveyDetailScreen() {
   const heroHeight = Math.round((width * 3) / 4);
   const reference = ref || slugifyProject(project?.name ?? 'PROJECT');
   const captured = new Date(survey.capturedAtUtc);
+  const edit = () => router.push({ pathname: '/survey/edit', params: { id: survey.id, ref: ref ?? '' } });
 
   return (
     <View style={{ flex: 1, backgroundColor: C.surface, paddingTop: insets.top }}>
-      <Header title="Photo" onBack={() => router.back()} />
+      <Header
+        title="Photo"
+        onBack={() => router.back()}
+        right={
+          <Pressable onPress={edit} hitSlop={8} accessibilityRole="button" accessibilityLabel="Edit this point">
+            <Text style={T.link}>Edit</Text>
+          </Pressable>
+        }
+      />
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <View style={styles.hero}>
@@ -176,6 +192,19 @@ export default function SurveyDetailScreen() {
             </Text>
             <Chevron />
           </Pressable>
+
+          {queuedEdits.length ? (
+            <View style={{ marginBottom: 16 }}>
+              <InfoNote
+                tone="warn"
+                message={`${queuedEdits.length === 1 ? 'An edit' : `${queuedEdits.length} edits`}${
+                  queuedPhotos ? ` with ${queuedPhotos} new photo${queuedPhotos === 1 ? '' : 's'}` : ''
+                } waiting to upload. It shows here once it has synced.`}
+              />
+            </View>
+          ) : null}
+
+          <Button title="Edit point · add photos" variant="outline" onPress={edit} style={{ marginBottom: 24 }} />
 
           <Text style={[T.section, { marginBottom: 10 }]}>Position</Text>
           <Text style={T.mono}>{formatCoords(survey.latitude, survey.longitude)}</Text>

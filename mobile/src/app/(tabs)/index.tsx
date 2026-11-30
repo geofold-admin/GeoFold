@@ -10,6 +10,7 @@ import { Chip, Empty, ErrorNote, InfoNote, Sheet } from '@/components/ui';
 import { Fonts, Radius, makeStyles, useColors } from '@/constants/theme';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { labelText } from '@/lib/labels';
+import { isEdit } from '@/lib/outbox';
 import { buildReferences } from '@/lib/reference';
 import { labelFieldFor, useSettings } from '@/lib/settings';
 import { useSync } from '@/lib/sync-context';
@@ -102,7 +103,8 @@ export default function MapScreen() {
       projectId: f.properties.projectId,
       label: label(f.properties, references.get(f.properties.id) ?? null),
     }));
-    const local = items.map((i) => ({
+    // A queued edit is of a point already drawn from the server, not a second point.
+    const local = items.filter((i) => !isEdit(i)).map((i) => ({
       id: i.id,
       coordinates: { latitude: i.latitude, longitude: i.longitude },
       title: `${i.projectName} · not yet synced`,

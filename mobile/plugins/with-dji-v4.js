@@ -243,6 +243,24 @@ module.exports = function withDjiV4(config, props = {}) {
   config = withDjiV4Gradle(config);
   config = withDjiV4Application(config);
   config = withGradleProperty(config, 'reactNativeArchitectures', ABIS);
+  /*
+   * Target SDK 33, for this variant only, or the controller can never connect.
+   *
+   * MSDK 4.18's `DJIUsbAccessoryReceiver` asks for USB accessory permission with a FLAG_MUTABLE
+   * PendingIntent around an implicit Intent. Android 14 refuses that outright for apps targeting
+   * 34+, and DJI catches the exception itself, so the only trace is one logcat line:
+   *
+   *     DJIUsbAccessoryReceiver: checkPermissionSafe: ... Targeting U+ (version 34 and above)
+   *     disallows creating or retrieving a PendingIntent with FLAG_MUTABLE, an implicit Intent ...
+   *
+   * No permission dialog appears, the accessory is never opened, and the Drone screen says "not
+   * connected" forever while the controller sits plugged in. Seen on the Redmi 23108RN04Y
+   * (Android 14) with a Mavic Mini RC (WM160), 2026-11-25. The code is inside DJI's AAR, so it
+   * cannot be patched from here. Targeting 33 restores the pre-14 behaviour. compileSdk stays where
+   * Expo puts it. This variant is sideloaded, so the Play target-API rule does not apply. The
+   * standard and V5 builds keep the normal target.
+   */
+  config = withGradleProperty(config, 'android.targetSdkVersion', '33');
   // The SDK loads its own .so files from real filesystem paths; since AGP 4.2 the default leaves
   // them compressed in the APK, where DJI's loader finds nothing. Same fix as the V5 build.
   config = withGradleProperty(config, 'expo.useLegacyPackaging', 'true');

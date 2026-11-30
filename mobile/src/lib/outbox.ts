@@ -11,6 +11,18 @@ import { Directory, File, Paths } from 'expo-file-system';
  */
 export interface OutboxItem {
   id: string;
+  /**
+   * Present on an EDIT of a point already on the server (new field values and/or photos added to
+   * it): that point's id. The sync's upsert then updates the row instead of creating one, and the
+   * photo handshake attaches the new photos to it.
+   *
+   * The item keeps an `id` of its own rather than reusing the point's. A queue entry is removed by
+   * id once it syncs, so an edit sharing the id of an entry still uploading would be deleted, new
+   * photos and all, by that entry's success. Two edits made offline are two entries and go up in
+   * order, the later one's values winning, as on the server. Absent on a new capture, whose `id`
+   * is the survey's id.
+   */
+  surveyId?: string;
   projectId: string;
   projectName: string;
   latitude: number;
@@ -32,6 +44,19 @@ export interface OutboxItem {
 }
 
 const KEY = 'geofold.outbox';
+
+/** The id the server knows the point by. */
+export function surveyIdOf(item: OutboxItem): string {
+  return item.surveyId ?? item.id;
+}
+
+/**
+ * An edit of a point already on the server. It is not a point of its own: lists of points, the
+ * map's pending pins and exports leave it out, or one point would show twice.
+ */
+export function isEdit(item: OutboxItem): boolean {
+  return !!item.surveyId;
+}
 
 function outboxDir(): Directory {
   const dir = new Directory(Paths.document, 'outbox');

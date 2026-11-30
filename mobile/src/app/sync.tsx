@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { formatAccuracy, formatCoords } from '@/lib/capture';
 import { API_BASE_URL, DEMO_MODE } from '@/lib/config';
 import { labeledValues, parseDetails } from '@/lib/details';
-import { itemPhotos, removeItem, type OutboxItem } from '@/lib/outbox';
+import { isEdit, itemPhotos, removeItem, type OutboxItem } from '@/lib/outbox';
 import { useSync } from '@/lib/sync-context';
 import { parseSchema, type FormField, type ProjectResponse } from '@/lib/types';
 
@@ -125,7 +125,7 @@ export default function SyncScreen() {
                   )}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.rowTitle} numberOfLines={1}>
-                      {item.projectName}
+                      {isEdit(item) ? `Edit · ${item.projectName}` : item.projectName}
                     </Text>
                     <Text style={T.caption} numberOfLines={1}>
                       {new Date(item.capturedAtUtc).toLocaleString()}

@@ -2,7 +2,7 @@ import { File, UploadType } from 'expo-file-system';
 
 import { api, errorMessage } from './api';
 import { DEMO_MODE } from './config';
-import { allItems, itemPhotos, removeItem, updateItem, type OutboxItem } from './outbox';
+import { allItems, itemPhotos, removeItem, surveyIdOf, updateItem, type OutboxItem } from './outbox';
 import { pushPendingFields } from './project-fields';
 import type { InitiatePhotoResponse } from './types';
 
@@ -32,7 +32,7 @@ async function batchUpsert(items: OutboxItem[]): Promise<Set<string>> {
         method: 'POST',
         body: {
           surveys: chunk.map((it) => ({
-            id: it.id,
+            id: surveyIdOf(it),
             projectId: it.projectId,
             latitude: it.latitude,
             longitude: it.longitude,
@@ -66,7 +66,8 @@ export async function syncAll(online: boolean): Promise<void> {
     const pending = (await allItems()).filter((i) => i.status !== 'syncing');
     const upserted = await batchUpsert(pending);
     for (const item of pending) {
-      await syncOne(item, upserted.has(item.id));
+      // The set holds the server's ids: an edit is upserted under the point it edits.
+      await syncOne(item, upserted.has(surveyIdOf(item)));
     }
   } finally {
     running = false;
@@ -89,7 +90,7 @@ async function syncOne(item: OutboxItem, alreadyUpserted = false): Promise<void>
       await api('/api/surveys', {
         method: 'POST',
         body: {
-          id: item.id,
+          id: surveyIdOf(item),
           projectId: item.projectId,
           latitude: item.latitude,
           longitude: item.longitude,
@@ -123,7 +124,8 @@ async function uploadPhoto(
   // saved, so drop the photo rather than trapping the item in a permanent error.
   if (!file.exists) return;
 
-  const initiated = await api<InitiatePhotoResponse>(`/api/surveys/${item.id}/photos/initiate`, {
+  const surveyId = surveyIdOf(item);
+  const initiated = await api<InitiatePhotoResponse>(`/api/surveys/${surveyId}/photos/initiate`, {
     method: 'POST',
     body: {
       id: photo.id,
@@ -147,5 +149,5 @@ async function uploadPhoto(
     throw new Error(`Photo upload failed (${result.status}).`);
   }
 
-  await api(`/api/surveys/${item.id}/photos/${photo.id}/complete`, { method: 'POST' });
+  await api(`/api/surveys/${surveyId}/photos/${photo.id}/complete`, { method: 'POST' });
 }

@@ -151,7 +151,10 @@ export default function DroneScreen() {
   // What has been captured but not yet synced, so the pilot sees the pattern flown so far and not
   // just where the aircraft is now.
   const points = useMemo<MinimapPoint[]>(
-    () => items.map((i) => ({ id: i.id, latitude: i.latitude, longitude: i.longitude, pending: true })),
+    () =>
+      items
+        .filter((i) => !i.surveyId) // a queued edit is of a point already flown, not a new one
+        .map((i) => ({ id: i.id, latitude: i.latitude, longitude: i.longitude, pending: true })),
     [items],
   );
 
