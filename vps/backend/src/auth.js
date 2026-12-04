@@ -256,9 +256,30 @@ function requirePro(req, res, next) {
   next();
 }
 
+/**
+ * Admin-only routes (payment logs, queue stats). Use after requireAuth.
+ *
+ * Admins are listed by Supabase user id in ADMIN_SUPABASE_IDS (comma-separated), not by email:
+ * the id comes from the verified token's `sub` and cannot be chosen at sign-up. With the variable
+ * unset, nobody is an admin and these routes answer 403 — they used to be open to any signed-in
+ * user (payment logs showed every buyer's email) or to anyone at all (stats).
+ */
+function requireAdmin(req, res, next) {
+  const admins = (process.env.ADMIN_SUPABASE_IDS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const id = req.user && req.user.supabase_id ? String(req.user.supabase_id).toLowerCase() : '';
+  if (!id || !admins.includes(id)) {
+    return res.status(403).json({ error: 'admin_only' });
+  }
+  next();
+}
+
 module.exports = {
   requireAuth,
   requirePro,
+  requireAdmin,
   decodeJwtPayload,
   invalidateUserById,
   clearUserCache,

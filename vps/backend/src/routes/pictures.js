@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const sharp = require('sharp');
 const pool = require('../db');
-const { requireAuth } = require('../auth');
+const { requireAuth, requireAdmin } = require('../auth');
 const { enqueue, stats: queueStats } = require('../imageQueue');
 const { get, set, delPrefix, stats: cacheStats } = require('../cache');
 
@@ -222,8 +222,8 @@ router.delete('/:id', requireAuth, async (req, res) => {
   }
 });
 
-// --- Internal: queue/cache stats ---
-router.get('/_stats', (req, res) => {
+// --- Internal: queue/cache stats (admins only) ---
+router.get('/_stats', requireAuth, requireAdmin, (req, res) => {
   res.json({
     imageQueue: queueStats(),
     cache: cacheStats()
