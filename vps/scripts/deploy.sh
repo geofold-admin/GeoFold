@@ -6,10 +6,17 @@
 #   - DB container is never touched or recreated by this script.
 #   - Caddy is never recreated; only config reloads.
 #   - Backend is only rebuilt AFTER: syntax check + isolated boot test pass.
+#   - Nothing changes unless this server and the Next.js API (Vercel) hold the
+#     same GEOFOLD_VPS_SECRET. The backend refuses unsigned storage and payment
+#     requests, so a missing or different secret would break photo uploads and
+#     payments.
 #
 # Usage:
 #   ./deploy.sh              # deploy latest main
 #   ./deploy.sh <commit-sha> # deploy a specific commit
+#
+# The copy in the repo (vps/scripts/deploy.sh) is not installed by deploying:
+# after changing it, copy it to /home/deploy/deploy.sh as root.
 set -euo pipefail
 
 REPO="https://github.com/geofold-admin/GeoFold"
@@ -19,12 +26,42 @@ APP="/home/deploy/app"
 COMMIT="${1:-main}"
 TS="$(date +%Y%m%d_%H%M%S)"
 WORK="/tmp/deploy_${TS}"
+NEXT_HEALTH="https://geofold.sayba.id/api/health"
 
 log()  { printf '\033[1;32m[deploy]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[deploy FAIL]\033[0m %s\n' "$*"; exit 1; }
 
 cleanup() { rm -rf "$WORK" 2>/dev/null || true; }   # only our own scratch dir
 trap cleanup EXIT
+
+# ---- 0. Same GEOFOLD_VPS_SECRET here and on Vercel? -----------------------
+# Compared through a short tag derived from the secret (fingerprint() in
+# backend/src/security.js, vpsKey on the Next.js /api/health), never the secret
+# itself. python reads the value from .env; it is not printed or put on a
+# command line.
+log "Checking GEOFOLD_VPS_SECRET against the Next.js API ..."
+VPS_KEY=$(python3 -c '
+import hashlib, hmac, sys
+secret = ""
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.strip()
+    if line.startswith("export "):
+        line = line[7:].lstrip()
+    if line.startswith("GEOFOLD_VPS_SECRET="):
+        secret = line.split("=", 1)[1].strip()
+        if len(secret) >= 2 and secret[0] == secret[-1] and secret[0] in "\"'"'"'":
+            secret = secret[1:-1]
+if len(secret) < 32:
+    sys.exit(1)
+print(hmac.new(secret.encode(), b"geofold:fingerprint", hashlib.sha256).hexdigest()[:12])
+' "${APP}/backend/.env") || fail "GEOFOLD_VPS_SECRET (32+ characters) is missing from ${APP}/backend/.env"
+NEXT_KEY=$(curl -fsS -m 20 "$NEXT_HEALTH" 2>/dev/null \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin).get("vpsKey") or "")' 2>/dev/null || true)
+[ -n "$NEXT_KEY" ] \
+  || fail "the Next.js API does not sign VPS requests yet (no vpsKey at ${NEXT_HEALTH}): set GEOFOLD_VPS_SECRET on Vercel and redeploy it first"
+[ "$NEXT_KEY" = "$VPS_KEY" ] \
+  || fail "GEOFOLD_VPS_SECRET differs between ${APP}/backend/.env (tag ${VPS_KEY}) and Vercel (tag ${NEXT_KEY})"
+log "Secret matches Vercel (tag ${VPS_KEY})"
 
 # ---- 1. Resolve commit + file list from GitHub API -------------------------
 log "Resolving ${SUBTREE}/ at ${COMMIT} ..."
